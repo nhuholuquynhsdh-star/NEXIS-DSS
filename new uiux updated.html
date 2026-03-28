@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nexis GOD MODE Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.6/babel.min.js"></script>
+    <style>
+        .tab-content { transition: opacity 0.3s ease-in-out; }
+        .blinking { animation: blinker 1.2s linear infinite; }
+        @keyframes blinker { 50% { opacity: 0.1; transform: scale(1.8); } }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        /* Map styling để hiển thị rõ map West Malaysia */
+        .map-container {
+            background-image: url('https://upload.wikimedia.org/wikipedia/commons/thumb/7/70/West_Malaysia_location_map.svg/1280px-West_Malaysia_location_map.svg.png');
+            background-size: contain;
+            background-position: center;
+            background-repeat: no-repeat;
+            filter: invert(1) hue-rotate(180deg) brightness(0.8) contrast(1.2);
+        }
+        /* Dark Theme Excel UI Additions */
+        .excel-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+        .excel-table th, .excel-table td { border: 1px solid #334155; padding: 8px 12px; text-align: right; }
+        .excel-table th { background-color: #0f172a; color: #94a3b8; font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: 0.05em; text-align: center; }
+        .excel-table td:first-child { text-align: left; font-weight: 600; color: #cbd5e1; }
+        .excel-table tr:hover td { background-color: rgba(30, 41, 59, 0.5); }
+        .excel-input { 
+            background-color: rgba(113, 63, 18, 0.3) !important; 
+            color: #facc15; 
+            border: 1px solid rgba(202, 138, 4, 0.5); 
+            border-radius: 4px;
+            outline: none; 
+            text-align: center; 
+            width: 80px; 
+            padding: 4px 8px; 
+            font-family: monospace;
+            font-weight: bold;
+            transition: all 0.2s ease;
+        }
+        .excel-input:focus { border: 1px solid #facc15; background-color: rgba(113, 63, 18, 0.6) !important; box-shadow: 0 0 8px rgba(202, 138, 4, 0.3); }
+        .glass-panel { background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.08); box-shadow: 0 10px 30px -10px rgba(0,0,0,0.5); }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-200 font-sans selection:bg-blue-500 overflow-x-hidden">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect } = React;
+
+        function Dashboard() {
+            const [demandMultiplier, setDemandMultiplier] = useState(1.45);
+            const [shipAheadDays, setShipAheadDays] = useState(0);
+            const [activeTab, setActiveTab] = useState('whatif'); 
+            const [targetSL, setTargetSL] = useState(98);
+            const [isAutoOptimizing, setIsAutoOptimizing] = useState(false);
+
+            // --- BỔ SUNG: STATE CHO EXCEL SOLVER (KHÔNG CHẠM CODE CŨ) ---
+            const [exBaseDemand, setExBaseDemand] = useState(100);
+            const [exMultiplier, setExMultiplier] = useState(1.45);
+            const [exWhCost, setExWhCost] = useState(5);
+            const [exFreightCost, setExFreightCost] = useState(8);
+            const [exPenalty, setExPenalty] = useState(20);
+            const [exCapacity, setExCapacity] = useState(120);
+
+            // --- BỔ SUNG: LOGIC TÍNH TOÁN CHO EXCEL SOLVER ---
+            const excelData = useMemo(() => {
+                let rows = [];
+                let prevBacklog = 0;
+                let totalAdjDemand = 0;
+                let totalShipAhead = 0;
+                let totalCostSum = 0;
+                let sumSL = 0;
+
+                for (let i = 1; i <= 5; i++) {
+                    let adjDemand = exBaseDemand * exMultiplier;
+                    let availWork = adjDemand + prevBacklog; 
+                    let closeBacklog = Math.max(0, availWork - exCapacity);
+                    let fulfilled = Math.min(availWork, exCapacity);
+                    let sl = availWork > 0 ? (fulfilled / availWork) : 1;
+                    let dayCost = (fulfilled * exWhCost) + (fulfilled * exFreightCost) + (closeBacklog * exPenalty);
+
+                    rows.push({
+                        day: `Day ${i}`,
+                        baseDemand: exBaseDemand,
+                        multiplier: exMultiplier,
+                        adjDemand: adjDemand,
+                        shipAhead: 0,
+                        openBacklog: prevBacklog,
+                        availWork: availWork,
+                        capacity: exCapacity,
+                        closeBacklog: closeBacklog,
+                        sl: sl,
+                        dayCost: dayCost
+                    });
+
+                    totalAdjDemand += adjDemand;
+                    totalCostSum += dayCost;
+                    sumSL += sl;
+                    prevBacklog = closeBacklog;
+                }
+
+                return {
+                    rows,
+                    summary: {
+                        totalAdjDemand,
+                        totalShipAhead,
+                        totalCapacity: exCapacity * 5,
+                        finalBacklog: prevBacklog,
+                        avgSL: sumSL / 5,
+                        totalCost: totalCostSum
+                    }
+                };
+            }, [exBaseDemand, exMultiplier, exWhCost, exFreightCost, exPenalty, exCapacity]);
+            // --- KẾT THÚC BỔ SUNG LOGIC EXCEL ---
+
+            // --- BỔ SUNG: STATE & LOGIC CHO EXCEL SOLVER CASE 2 STRESS ---
+            const [ex2BaseDemand, setEx2BaseDemand] = useState(100);
+            const [ex2Multiplier, setEx2Multiplier] = useState(1.6);
+            const [ex2WhCost, setEx2WhCost] = useState(5);
+            const [ex2FreightCost, setEx2FreightCost] = useState(8);
+            const [ex2Penalty, setEx2Penalty] = useState(20);
+            const [ex2Capacity, setEx2Capacity] = useState(120);
+
+            const excelData2 = useMemo(() => {
+                let rows = [];
+                let prevBacklog = 0;
+                let totalAdjDemand = 0;
+                let totalShipAhead = 0;
+                let totalCostSum = 0;
+                let sumSL = 0;
+
+                for (let i = 1; i <= 5; i++) {
+                    let adjDemand = ex2BaseDemand * ex2Multiplier;
+                    let availWork = adjDemand + prevBacklog; 
+                    let closeBacklog = Math.max(0, availWork - ex2Capacity);
+                    let fulfilled = Math.min(availWork, ex2Capacity);
+                    let sl = availWork > 0 ? (fulfilled / availWork) : 1;
+                    let dayCost = (fulfilled * ex2WhCost) + (fulfilled * ex2FreightCost) + (closeBacklog * ex2Penalty);
+
+                    rows.push({
+                        day: `Day ${i}`,
+                        baseDemand: ex2BaseDemand,
+                        multiplier: ex2Multiplier,
+                        adjDemand: adjDemand,
+                        shipAhead: 0,
+                        openBacklog: prevBacklog,
+                        availWork: availWork,
+                        capacity: ex2Capacity,
+                        closeBacklog: closeBacklog,
+                        sl: sl,
+                        dayCost: dayCost
+                    });
+
+                    totalAdjDemand += adjDemand;
+                    totalCostSum += dayCost;
+                    sumSL += sl;
+                    prevBacklog = closeBacklog;
+                }
+
+                return {
+                    rows,
+                    summary: {
+                        totalAdjDemand,
+                        totalShipAhead,
+                        totalCapacity: ex2Capacity * 5,
+                        finalBacklog: prevBacklog,
+                        avgSL: sumSL / 5,
+                        totalCost: totalCostSum
+                    }
+                };
+            }, [ex2BaseDemand, ex2Multiplier, ex2WhCost, ex2FreightCost, ex2Penalty, ex2Capacity]);
+            // --- KẾT THÚC BỔ SUNG STATE CASE 2 ---
+
+            // --- BỔ SUNG: STATE & LOGIC CHO EXCEL SOLVER CASE 3 SHIP-AHEAD ---
+            const [ex3BaseDemand, setEx3BaseDemand] = useState(100);
+            const [ex3Multiplier, setEx3Multiplier] = useState(1.6);
+            const [ex3WhCost, setEx3WhCost] = useState(5);
+            const [ex3FreightCost, setEx3FreightCost] = useState(8);
+            const [ex3Penalty, setEx3Penalty] = useState(20);
+            const [ex3Capacity, setEx3Capacity] = useState(120);
+            const [ex3ShipAhead, setEx3ShipAhead] = useState([20, 20, 0, 0, 0]); // Mảng 5 ngày cho phép chỉnh sửa
+
+            const excelData3 = useMemo(() => {
+                let rows = [];
+                let prevBacklog = 0;
+                let totalAdjDemand = 0;
+                let totalShipAhead = 0;
+                let totalCostSum = 0;
+                let sumSL = 0;
+
+                for (let i = 1; i <= 5; i++) {
+                    let adjDemand = ex3BaseDemand * ex3Multiplier;
+                    let currentShipAhead = ex3ShipAhead[i-1] || 0;
+                    // Logic Case 3: Nhu cầu thực tế sau khi đã giao sớm
+                    let availWork = adjDemand - currentShipAhead + prevBacklog; 
+                    let closeBacklog = Math.max(0, availWork - ex3Capacity);
+                    let fulfilled = Math.min(availWork, ex3Capacity);
+                    let sl = availWork > 0 ? (fulfilled / availWork) : 1;
+                    let dayCost = (fulfilled * ex3WhCost) + (fulfilled * ex3FreightCost) + (closeBacklog * ex3Penalty);
+
+                    rows.push({
+                        day: `Day ${i}`,
+                        baseDemand: ex3BaseDemand,
+                        multiplier: ex3Multiplier,
+                        adjDemand: adjDemand,
+                        shipAhead: currentShipAhead,
+                        openBacklog: prevBacklog,
+                        availWork: availWork,
+                        capacity: ex3Capacity,
+                        closeBacklog: closeBacklog,
+                        sl: sl,
+                        dayCost: dayCost
+                    });
+
+                    totalAdjDemand += adjDemand;
+                    totalShipAhead += currentShipAhead;
+                    totalCostSum += dayCost;
+                    sumSL += sl;
+                    prevBacklog = closeBacklog;
+                }
+
+                return {
+                    rows,
+                    summary: {
+                        totalAdjDemand,
+                        totalShipAhead,
+                        totalCapacity: ex3Capacity * 5,
+                        finalBacklog: prevBacklog,
+                        avgSL: sumSL / 5,
+                        totalCost: totalCostSum
+                    }
+                };
+            }, [ex3BaseDemand, ex3Multiplier, ex3WhCost, ex3FreightCost, ex3Penalty, ex3Capacity, ex3ShipAhead]);
+            // --- KẾT THÚC BỔ SUNG STATE CASE 3 ---
+
+            // --- 1. DỮ LIỆU 19 KHO (PLANTS) VÀ TỌA ĐỘ TRÊN MAP ---
+            const plants = useMemo(() => [
+                { id: 'PLANT01', cap: 1070, top: '55%', left: '35%', name: 'KL Central Hub' },
+                { id: 'PLANT03', cap: 1013, top: '65%', left: '42%', name: 'South Main Hub' },
+                { id: 'PLANT14', cap: 549,  top: '40%', left: '28%', name: 'Perak Dist.' },
+                { id: 'PLANT04', cap: 554,  top: '75%', left: '55%', name: 'Johor Hub' },
+                { id: 'PLANT13', cap: 490,  top: '45%', left: '50%', name: 'Pahang Node' },
+                { id: 'PLANT16', cap: 457,  top: '25%', left: '32%', name: 'North Node' },
+                { id: 'PLANT05', cap: 385,  top: '50%', left: '60%', name: 'East Coast' },
+                { id: 'PLANT11', cap: 332,  top: '60%', left: '38%', name: 'Selangor Sub' },
+                { id: 'PLANT07', cap: 265,  top: '70%', left: '48%', name: 'Melaka Node' },
+                { id: 'PLANT12', cap: 209,  top: '35%', left: '38%', name: 'Ipoh Sub' },
+                { id: 'PLANT02', cap: 138,  top: '52%', left: '30%', name: 'Klang Valley' },
+                { id: 'PLANT10', cap: 118,  top: '80%', left: '60%', name: 'JB South' },
+                { id: 'PLANT18', cap: 111,  top: '20%', left: '35%', name: 'Kedah Node' },
+                { id: 'PLANT06', cap: 49,   top: '48%', left: '25%', name: 'West Coast Sub' },
+                { id: 'PLANT08', cap: 14,   top: '15%', left: '30%', name: 'Perlis Micro' },
+                { id: 'PLANT09', cap: 11,   top: '42%', left: '22%', name: 'Lumut Micro' },
+                { id: 'PLANT15', cap: 11,   top: '58%', left: '28%', name: 'Port Sub' },
+                { id: 'PLANT17', cap: 8,    top: '28%', left: '20%', name: 'Penang Island' },
+                { id: 'PLANT19', cap: 7,    top: '85%', left: '65%', name: 'Border Micro' }
+            ], []);
+
+            // --- 2. CORE LOGIC TÍNH TOÁN ---
+            const baseCapacity = plants.reduce((sum, p) => sum + p.cap, 0); // Tự động cộng = 5791
+            const baseDemand = baseCapacity; 
+            const currentDemand = baseDemand * demandMultiplier;
+            const shipAheadBoostPerDay = 800; // Mỗi ngày giao sớm cứu được 800 đơn
+            const effectiveCapacity = baseCapacity + (shipAheadDays * shipAheadBoostPerDay); 
+            const dailyShortfall = Math.max(0, currentDemand - effectiveCapacity);
+            
+            // Công thức tính phí phạt AIR Freight
+            const airFreightPenalty = dailyShortfall > 0 ? (dailyShortfall * 0.00015) : 0; // Đổi sang triệu $
+            const totalCost = 1.2 + (demandMultiplier > 1 ? (demandMultiplier - 1) * 2 : 0) - (shipAheadDays * 0.1) + airFreightPenalty;
+            const serviceLevel = Math.max(0, 100 - (dailyShortfall / currentDemand) * 100);
+
+            // --- 3. DỮ LIỆU DYNAMIC MODEL (WATERFALL TÍCH LŨY) ---
+            const dynamicData = useMemo(() => {
+                let cumulativeBacklog = 0;
+                return Array.from({ length: 7 }).map((_, i) => {
+                    const dayDemand = baseDemand * demandMultiplier * (1 + Math.sin(i)/15); 
+                    const dayShortfall = Math.max(0, dayDemand - effectiveCapacity);
+                    cumulativeBacklog += dayShortfall;
+                    return {
+                        day: `Ngày ${i + 1}`,
+                        demand: Math.round(dayDemand),
+                        capacity: effectiveCapacity,
+                        backlog: Math.round(dayShortfall),
+                        cumulative: Math.round(cumulativeBacklog)
+                    };
+                });
+            }, [demandMultiplier, effectiveCapacity, baseDemand]);
+
+            const maxScale = Math.max(...dynamicData.map(d => d.demand), ...dynamicData.map(d => d.cumulative), 10000);
+
+            // --- 4. THUẬT TOÁN LP OPTIMIZER (TỐI ƯU HÓA TOÁN HỌC) ---
+            const lpOptimal = useMemo(() => {
+                let bestDays = 0;
+                let minCost = Infinity;
+                let bestSL = 0;
+
+                for(let d = 0; d <= 5; d++) {
+                    let cap = baseCapacity + (d * shipAheadBoostPerDay);
+                    let short = Math.max(0, currentDemand - cap);
+                    let sl = Math.max(0, 100 - (short / currentDemand) * 100);
+                    let penalty = short > 0 ? (short * 0.00015) : 0;
+                    let c = 1.2 + (demandMultiplier > 1 ? (demandMultiplier - 1) * 2 : 0) - (d * 0.1) + penalty;
+                    
+                    if (sl >= 96 && c < minCost) {
+                        minCost = c; bestDays = d; bestSL = sl;
+                    }
+                }
+                
+                if (minCost === Infinity) {
+                    bestDays = 5;
+                    let cap = baseCapacity + (bestDays * shipAheadBoostPerDay);
+                    let short = Math.max(0, currentDemand - cap);
+                    bestSL = Math.max(0, 100 - (short / currentDemand) * 100);
+                    let penalty = short > 0 ? (short * 0.00015) : 0;
+                    minCost = 1.2 + (demandMultiplier > 1 ? (demandMultiplier - 1) * 2 : 0) - (bestDays * 0.1) + penalty;
+                }
+
+                return { days: bestDays, cost: minCost, sl: bestSL };
+            }, [demandMultiplier, currentDemand, baseCapacity]);
+
+            // --- 5. GOAL SEEKING (TÌM NGƯỢC) ---
+            const handleGoalSeek = () => {
+                setIsAutoOptimizing(true);
+                setTimeout(() => {
+                    const acceptableShortfall = currentDemand * (100 - parseFloat(targetSL)) / 100;
+                    const requiredCapacity = currentDemand - acceptableShortfall;
+                    let neededDays = Math.ceil((requiredCapacity - baseCapacity) / shipAheadBoostPerDay);
+                    
+                    if (neededDays < 0) neededDays = 0;
+                    if (neededDays > 5) neededDays = 5;
+                    
+                    setShipAheadDays(neededDays);
+                    setIsAutoOptimizing(false);
+                }, 600);
+            };
+
+            // --- 6. SIMON'S DECISION ZONES ---
+            const getRiskZone = () => {
+                if (demandMultiplier < 1.45) return { label: 'Vùng Chắc chắn (Certainty)', color: 'bg-green-500', text: 'text-green-400' };
+                if (demandMultiplier <= 1.6) return { label: 'Vùng Rủi ro (Risk)', color: 'bg-yellow-500', text: 'text-yellow-400' };
+                return { label: 'Vùng Không Chắc Chắn (Uncertainty)', color: 'bg-red-500', text: 'text-red-400' };
+            };
+            const riskZone = getRiskZone();
+
+            // --- 7. AI SMART SUMMARY ---
+            const generateSummary = () => {
+                if (serviceLevel < 90) return `🚨 CẢNH BÁO: Mạng lưới sụp đổ! Backlog tồn đọng ép Service Level xuống ${serviceLevel.toFixed(1)}%. Các kho nhỏ (Capacity < 150) đã vỡ trận hoàn toàn. Cần kéo Ship-ahead ngay!`;
+                if (shipAheadDays !== lpOptimal.days) return `⚠️ LƯU Ý: Đạt ${serviceLevel.toFixed(1)}% nhưng Chi phí bị đội lên do cảm tính. Mô hình LP khuyên dùng ${lpOptimal.days} ngày Ship-ahead để tiết kiệm chi phí AIR.`;
+                return `✅ TỐI ƯU: Cấu hình chuẩn xác! Tỷ lệ đáp ứng ${serviceLevel.toFixed(1)}%, chặn đứng hiệu ứng Domino, bảo vệ thành công các trạm kho nhỏ.`;
+            };
+
+            return (
+                <div className="min-h-screen p-6 max-w-[1400px] mx-auto">
+                    {/* HEADER */}
+                    <header className="flex justify-between items-center mb-6 pb-4 border-b border-slate-700 overflow-x-auto">
+                        <div className="min-w-[300px]">
+                            <h1 className="text-3xl font-black bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-indigo-500 whitespace-nowrap">
+                                ⚡ GOD MODE: NEXIS DSS
+                            </h1>
+                            <p className="text-slate-400 text-sm mt-1">Quản lý mạng lưới 19 Kho & Tối ưu hoá Tuyến tính (LP)</p>
+                        </div>
+                        
+                        <div className="flex bg-slate-800 p-1 rounded-lg border border-slate-700 whitespace-nowrap ml-4 shadow-lg">
+                            <button onClick={() => setActiveTab('whatif')} className={`px-4 py-2 rounded-md text-sm font-semibold transition-all ${activeTab === 'whatif' ? 'bg-blue-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}>📍 Control Tower</button>
+                            <button onClick={() => setActiveTab('dynamic')} className={`px-4 py-2 rounded-md text-sm font-semibold transition-all ${activeTab === 'dynamic' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}>📈 Dynamic Model</button>
+                            <button onClick={() => setActiveTab('lp')} className={`px-4 py-2 rounded-md text-sm font-semibold transition-all ${activeTab === 'lp' ? 'bg-purple-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}>🤖 LP Optimizer</button>
+                            <button onClick={() => setActiveTab('excel')} className={`px-4 py-2 rounded-md text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'excel' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}>
+                                📊 Excel Solver <span className="flex h-2 w-2 relative"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-400 opacity-75"></span><span className="relative inline-flex rounded-full h-2 w-2 bg-yellow-500"></span></span>
+                            </button>
+                        </div>
+                    </header>
+
+                    <div className="grid grid-cols-12 gap-6">
+                        {/* KHOANG BÊN TRÁI: ĐIỀU KHIỂN (Ẩn đi nếu đang ở Tab Excel để nhường chỗ) */}
+                        {activeTab !== 'excel' && (
+                            <div className="col-span-12 md:col-span-3 flex flex-col gap-6">
+                                
+                                {/* What-If Controls */}
+                                <div className="glass-panel p-5 rounded-xl border border-slate-700 shadow-xl">
+                                    <h2 className="text-lg font-bold mb-4 flex items-center gap-2 text-white">⚙️ Tham Số Mùa Vụ</h2>
+                                    
+                                    <div className="mb-6">
+                                        <label className="flex justify-between text-sm mb-2 text-slate-300">
+                                            <span>Hệ số Nhu cầu (Multiplier)</span>
+                                            <span className="font-bold text-blue-400">{demandMultiplier.toFixed(2)}x</span>
+                                        </label>
+                                        <input type="range" min="1" max="2" step="0.05" value={demandMultiplier} onChange={(e) => setDemandMultiplier(parseFloat(e.target.value))} className="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-500" />
+                                        
+                                        <div className="mt-4">
+                                            <div className="flex justify-between text-[10px] text-slate-500 mb-1 uppercase font-bold">
+                                                <span>Certainty</span><span>Risk</span><span>Uncertainty</span>
+                                            </div>
+                                            <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden flex">
+                                                <div className={`h-full transition-all ${demandMultiplier < 1.45 ? 'bg-green-500' : 'bg-slate-600 opacity-50'}`} style={{ width: '33.33%' }}></div>
+                                                <div className={`h-full transition-all ${demandMultiplier >= 1.45 && demandMultiplier <= 1.6 ? 'bg-yellow-500' : 'bg-slate-600 opacity-50'}`} style={{ width: '33.33%' }}></div>
+                                                <div className={`h-full transition-all ${demandMultiplier > 1.6 ? 'bg-red-500' : 'bg-slate-600 opacity-50'}`} style={{ width: '33.34%' }}></div>
+                                            </div>
+                                            <p className={`text-xs mt-2 font-semibold ${riskZone.text} transition-colors`}>{riskZone.label}</p>
+                                        </div>
+                                    </div>
+
+                                    <div className="mb-2">
+                                        <label className="flex justify-between text-sm mb-2 text-slate-300">
+                                            <span>Ship-ahead (Giao sớm)</span>
+                                            <span className="font-bold text-indigo-400">{shipAheadDays} Ngày</span>
+                                        </label>
+                                        <input type="range" min="0" max="5" step="1" value={shipAheadDays} onChange={(e) => setShipAheadDays(parseInt(e.target.value))} className="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-500" />
+                                    </div>
+                                </div>
+
+                                {/* Goal Seeking */}
+                                <div className="glass-panel p-5 rounded-xl border border-purple-500/30 shadow-[0_0_15px_rgba(168,85,247,0.1)]">
+                                    <h2 className="text-lg font-bold mb-2 flex items-center gap-2 text-purple-400">🎯 Goal Seeking</h2>
+                                    <p className="text-xs text-slate-400 mb-4">Nhập Service Level mong muốn. Cố định Nhu cầu, hệ thống sẽ dò tìm số ngày Ship-ahead cần thiết.</p>
+                                    <div className="flex gap-3">
+                                        <div className="relative w-20">
+                                            <input type="number" min="0" max="100" value={targetSL} onChange={(e)=>setTargetSL(e.target.value)} className="w-full bg-slate-900 border border-slate-600 rounded-lg py-2 pl-2 pr-6 text-center font-bold text-white focus:outline-none focus:border-purple-500" />
+                                            <span className="absolute right-2 top-2 text-slate-400">%</span>
+                                        </div>
+                                        <button onClick={handleGoalSeek} disabled={isAutoOptimizing} className="flex-1 bg-purple-600 hover:bg-purple-700 text-sm font-bold rounded-lg flex items-center justify-center transition-all">
+                                            {isAutoOptimizing ? 'Tính...' : 'Auto-Solve'}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* AI Summary */}
+                                <div className="bg-gradient-to-br from-slate-800 to-slate-900 p-5 rounded-xl border border-blue-500/30">
+                                    <h2 className="text-sm font-bold mb-3 flex items-center gap-2 text-blue-300">🧠 Smart Summary</h2>
+                                    <p className="text-[13px] text-slate-300 leading-relaxed border-l-2 border-blue-500 pl-3">
+                                        {generateSummary()}
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* KHOANG CHÍNH */}
+                        <div className={`col-span-12 ${activeTab === 'excel' ? 'md:col-span-12' : 'md:col-span-9'}`}>
+                            
+                            {/* TAB 1: WHAT-IF & MAP 19 PLANTS */}
+                            <div className={`tab-content h-full flex flex-col gap-6 ${activeTab === 'whatif' ? 'block' : 'hidden'}`}>
+                                <div className="grid grid-cols-1 md:grid-cols-4 gap-6 h-full">
+                                    {/* Bản đồ 19 Điểm */}
+                                    <div className="col-span-3 glass-panel rounded-xl border border-slate-700 p-4 relative flex flex-col min-h-[550px]">
+                                        <div className="flex justify-between items-center mb-4 z-10">
+                                            <h3 className="text-lg font-bold text-white">📍 19 Warehouses (West Malaysia)</h3>
+                                            <div className="flex gap-3 text-xs font-bold bg-slate-900/80 p-2 rounded-lg border border-slate-700">
+                                                <span className="flex items-center gap-1"><span className="w-3 h-3 bg-green-500 rounded-full inline-block"></span> Ổn định</span>
+                                                <span className="flex items-center gap-1 text-red-400"><span className="w-3 h-3 bg-red-500 rounded-full inline-block blinking shadow-[0_0_8px_red]"></span> Quá Tải</span>
+                                            </div>
+                                        </div>
+                                        <div className="flex-1 rounded-lg border border-slate-700 relative overflow-hidden map-container bg-slate-900 shadow-inner">
+                                            
+                                            {/* Render 19 kho hàng */}
+                                            {plants.map(p => {
+                                                const loadRatio = p.cap / baseCapacity;
+                                                const pShortfall = dailyShortfall * loadRatio;
+                                                
+                                                const isVulnerable = p.cap <= 150;
+                                                const isOverloaded = isVulnerable && dailyShortfall > 500; 
+
+                                                const sizeClass = p.cap > 500 ? 'w-5 h-5' : p.cap > 200 ? 'w-4 h-4' : 'w-3 h-3';
+                                                
+                                                return (
+                                                    <div key={p.id} className="absolute group cursor-pointer -translate-x-1/2 -translate-y-1/2" style={{ top: p.top, left: p.left }}>
+                                                        {isOverloaded && (
+                                                            <div className={`w-12 h-12 rounded-full absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-red-500 blinking opacity-40 blur-sm pointer-events-none`}></div>
+                                                        )}
+                                                        <div className={`${sizeClass} rounded-full relative z-10 border border-slate-900 shadow-lg transition-colors ${isOverloaded ? 'bg-red-500 shadow-[0_0_10px_red]' : 'bg-green-500 hover:bg-green-400'}`}></div>
+                                                        
+                                                        {/* Tooltip Chi tiết */}
+                                                        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-slate-900/95 backdrop-blur-md border border-slate-600 rounded-lg p-3 shadow-2xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-30">
+                                                            <h4 className="font-bold text-sm border-b border-slate-700 pb-1 mb-2 text-white flex justify-between">
+                                                                <span>{p.id}</span>
+                                                                <span className="text-[10px] text-slate-400 font-normal">{p.name}</span>
+                                                            </h4>
+                                                            <div className="text-xs space-y-1 text-slate-300">
+                                                                <p className="flex justify-between"><span>Base Cap:</span> <span className="font-bold text-white">{p.cap}</span></p>
+                                                                <p className="flex justify-between text-red-400"><span>Est. Backlog:</span> <span className="font-bold">{Math.round(pShortfall)}</span></p>
+                                                                {isOverloaded && (
+                                                                    <p className="mt-2 text-[10px] text-red-300 font-bold bg-red-950/80 p-1.5 rounded border border-red-500/50 flex items-center gap-1">
+                                                                        <span>⚠️</span> Nghẽn cổ chai!
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    {/* Gauges */}
+                                    <div className="col-span-1 flex flex-col gap-6">
+                                        <div className="glass-panel p-5 rounded-xl border border-slate-700 flex-1 flex flex-col justify-center items-center relative overflow-hidden text-center shadow-xl">
+                                            <h3 className="text-slate-400 text-sm font-bold uppercase tracking-wider mb-2">Service Level</h3>
+                                            <div className={`text-4xl lg:text-5xl font-black ${serviceLevel >= 95 ? 'text-green-400' : serviceLevel >= 90 ? 'text-yellow-400' : 'text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.5)]'}`}>
+                                                {serviceLevel.toFixed(1)}%
+                                            </div>
+                                            {serviceLevel < 95 && <div className="text-[10px] text-red-400 mt-3 font-bold bg-red-950/40 px-3 py-1 rounded border border-red-800/50 uppercase tracking-widest">Dưới chuẩn 95%</div>}
+                                        </div>
+                                        <div className="glass-panel p-5 rounded-xl border border-slate-700 flex-1 flex flex-col justify-center items-center text-center shadow-xl">
+                                            <h3 className="text-slate-400 text-sm font-bold uppercase tracking-wider mb-2">Total Est. Cost</h3>
+                                            <div className="text-3xl lg:text-4xl font-black text-indigo-400">
+                                                ${totalCost.toFixed(2)}M
+                                            </div>
+                                            <p className="text-[10px] text-slate-500 mt-2 italic">Đã cộng dồn giá cước AIR</p>
+                                        </div>
+                                        <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-800 flex flex-col justify-center items-center text-center">
+                                            <h3 className="text-slate-500 text-[11px] font-bold uppercase mb-1">Total Base Capacity</h3>
+                                            <div className="text-xl font-black text-white">{baseCapacity} <span className="text-xs font-normal text-slate-500">đơn/ngày</span></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* TAB 2: DYNAMIC MODEL */}
+                            <div className={`tab-content h-full flex flex-col gap-6 ${activeTab === 'dynamic' ? 'block' : 'hidden'}`}>
+                                <div className="glass-panel rounded-xl border border-slate-700 p-6 flex-1 flex flex-col shadow-2xl">
+                                    <h3 className="text-lg font-bold mb-1 text-white">📈 Biểu đồ Động: Tích Lũy Backlog (Waterfall)</h3>
+                                    <p className="text-xs text-slate-400 mb-6">Mô hình động minh chứng sự dồn ứ đơn hàng qua 7 ngày (Hiệu ứng Domino).</p>
+                                    
+                                    <div className="flex-1 flex items-end justify-around pt-6 pb-2 border-b border-slate-700 relative min-h-[300px] px-4">
+                                        {dynamicData.map((d, index) => {
+                                            const demandHeight = (d.demand / maxScale) * 100;
+                                            const backlogHeight = (d.cumulative / maxScale) * 100;
+                                            
+                                            return (
+                                                <div key={index} className="flex flex-col items-center group w-16">
+                                                    <div className="text-[10px] text-white font-bold bg-slate-800 px-2 py-1 rounded mb-2 whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity border border-slate-600 shadow-lg">
+                                                        Tồn dồn: <span className="text-red-400">{d.cumulative}</span>
+                                                    </div>
+                                                    <div className="w-full relative flex items-end justify-center" style={{ height: '220px' }}>
+                                                        <div className="absolute bottom-0 w-8 bg-blue-500/30 border-t-2 border-blue-400 rounded-t-sm transition-all duration-300 hover:bg-blue-500/50" style={{ height: `${Math.max(demandHeight, 5)}%` }}></div>
+                                                        {d.cumulative > 0 && (
+                                                            <div className="absolute bottom-0 w-8 bg-gradient-to-t from-red-600 to-red-500 rounded-t-sm transition-all duration-300 flex items-center justify-center shadow-[0_0_15px_rgba(239,68,68,0.5)] border-t border-red-400" style={{ height: `${backlogHeight}%`, zIndex: 10 }}>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                    <div className="text-[10px] text-slate-400 mt-3 font-bold">{d.day}</div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                    
+                                    <div className="mt-6 p-4 bg-slate-900/50 rounded-lg border border-slate-700/50 flex gap-4 items-start">
+                                        <div className="text-2xl mt-1">💡</div>
+                                        <div>
+                                            <h4 className="text-sm font-bold text-white mb-1">Dynamic Insight</h4>
+                                            <p className="text-sm text-slate-400 leading-relaxed">
+                                                Cột xanh mờ là Nhu cầu hằng ngày. Cột màu đỏ là <strong className="text-red-400">TỔNG BACKLOG CỘNG DỒN</strong>. 
+                                                Dù ngày 1 chỉ kẹt vài đơn, nhưng đến ngày 7 hệ thống sẽ quá tải nặng nề với <strong className="text-red-400">{dynamicData[6].cumulative} đơn</strong> rớt lại.
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* TAB 3: LP OPTIMIZER */}
+                            <div className={`tab-content h-full glass-panel rounded-xl border border-slate-700 p-6 shadow-2xl ${activeTab === 'lp' ? 'block' : 'hidden'}`}>
+                                <h3 className="text-xl font-bold mb-6 flex items-center gap-2 text-white">🤖 Tối Ưu Toán Học (LP Solver) vs Cảm Tính</h3>
+                                
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                                    <div className="bg-slate-900/80 rounded-xl p-6 border border-slate-700 shadow-inner">
+                                        <div className="text-center mb-6">
+                                            <h4 className="text-slate-500 font-bold uppercase text-[10px] tracking-wider mb-2">Quyết định thủ công (Cảm tính)</h4>
+                                            <div className="text-xl font-black text-white">Manual Config</div>
+                                        </div>
+                                        <ul className="space-y-4 text-sm">
+                                            <li className="flex justify-between items-center border-b border-slate-800 pb-3">
+                                                <span className="text-slate-400">Ship-ahead đang chọn:</span> 
+                                                <span className="font-bold bg-slate-800 px-3 py-1 rounded text-white">{shipAheadDays} ngày</span>
+                                            </li>
+                                            <li className="flex justify-between items-center border-b border-slate-800 pb-3">
+                                                <span className="text-slate-400">Tổng Chi Phí:</span> 
+                                                <span className="font-bold text-red-400 text-xl">${totalCost.toFixed(2)}M</span>
+                                            </li>
+                                            <li className="flex justify-between items-center border-b border-slate-800 pb-3">
+                                                <span className="text-slate-400">Service Level:</span> 
+                                                <span className={`font-bold text-lg ${serviceLevel >= 95 ? 'text-green-400' : 'text-yellow-400'}`}>{serviceLevel.toFixed(1)}%</span>
+                                            </li>
+                                        </ul>
+                                    </div>
+
+                                    <div className="bg-gradient-to-br from-purple-900/30 to-indigo-900/30 rounded-xl p-6 border border-purple-500/40 shadow-[0_0_30px_rgba(168,85,247,0.15)] relative overflow-hidden">
+                                        <div className="absolute top-0 right-0 bg-purple-600 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-widest shadow-lg">AI Calculated</div>
+                                        <div className="text-center mb-6 mt-2">
+                                            <h4 className="text-purple-400 font-bold uppercase text-[10px] tracking-wider mb-2">Đáp án Tối Ưu (Rẻ Nhất, SL>=96%)</h4>
+                                            <div className="text-2xl font-black text-purple-300 drop-shadow-md">LP Optimal</div>
+                                        </div>
+                                        <ul className="space-y-4 text-sm">
+                                            <li className="flex justify-between items-center border-b border-purple-500/20 pb-3">
+                                                <span className="text-slate-300">Ship-ahead khuyên dùng:</span> 
+                                                <span className="font-black text-white bg-purple-600/50 px-3 py-1 rounded border border-purple-500/50 shadow-inner">{lpOptimal.days} ngày</span>
+                                            </li>
+                                            <li className="flex justify-between items-center border-b border-purple-500/20 pb-3">
+                                                <span className="text-slate-300">Tổng Chi Phí:</span> 
+                                                <span className="font-black text-green-400 text-xl drop-shadow-[0_0_5px_rgba(74,222,128,0.3)]">${lpOptimal.cost.toFixed(2)}M</span>
+                                            </li>
+                                            <li className="flex justify-between items-center border-b border-purple-500/20 pb-3">
+                                                <span className="text-slate-300">Service Level:</span> 
+                                                <span className="font-black text-white text-lg">{lpOptimal.sl.toFixed(1)}%</span>
+                                            </li>
+                                        </ul>
+                                    </div>
+                                </div>
+
+                                <div className="mt-8 bg-slate-900/80 p-6 rounded-xl flex items-center justify-between border-l-4 border-red-500 shadow-xl relative overflow-hidden">
+                                    <div className="absolute -right-4 -top-4 opacity-5 text-9xl">💸</div>
+                                    <div className="relative z-10">
+                                        <h4 className="text-red-400 text-sm font-black uppercase tracking-widest">Cost of Intuition</h4>
+                                        <p className="text-xs text-slate-400 mt-2 max-w-md leading-relaxed">
+                                            Chi phí lãng phí do Cảm tính. Đây là số tiền doanh nghiệp phải gánh chịu do không thiết lập theo đúng điểm tối ưu toán học của phương trình LP.
+                                        </p>
+                                    </div>
+                                    <div className="text-4xl lg:text-5xl font-black text-red-500 relative z-10 drop-shadow-[0_0_10px_rgba(239,68,68,0.4)]">
+                                        +${Math.max(0, totalCost - lpOptimal.cost).toFixed(2)}M
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* BỔ SUNG: TAB 4 EXCEL SOLVER UI MỚI (DARK THEME NATIVE) */}
+                            <div className={`tab-content h-full ${activeTab === 'excel' ? 'block' : 'hidden'}`}>
+                                <div className="glass-panel rounded-2xl border border-slate-700 p-6 shadow-2xl flex flex-col gap-10 overflow-x-auto">
+                                    <div className="min-w-[1000px]">
+                                        
+                                        <div className="flex items-center justify-between border-b border-slate-700 pb-4 mb-6">
+                                            <div>
+                                                <h2 className="text-2xl font-black text-white flex items-center gap-2">📊 Interactive Excel Solver</h2>
+                                                <p className="text-sm text-slate-400 mt-1">Dữ liệu mô phỏng hoàn toàn đồng bộ với công thức toán học từ DW. <span className="text-yellow-500 font-bold">Lưu ý:</span> Bạn chỉ có thể tương tác với các ô chữ số màu Vàng.</p>
+                                            </div>
+                                        </div>
+
+                                        {/* --- BẢNG 1: CASE 1 BASELINE --- */}
+                                        <div className="bg-slate-900/50 rounded-xl border border-slate-700 p-5 shadow-inner relative">
+                                            <div className="absolute -left-3 top-6 bg-blue-600 text-white font-black text-xs px-3 py-1 uppercase tracking-widest rounded-r shadow-lg shadow-blue-500/30">Case 1</div>
+                                            
+                                            {/* Inputs Grid */}
+                                            <div className="grid grid-cols-2 gap-8 mb-6 ml-16 text-sm">
+                                                <div className="space-y-3">
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Scenario</span>
+                                                        <span className="font-bold text-white bg-slate-700 px-2 py-0.5 rounded">Case_1_Baseline</span>
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Base demand per day (orders)</span>
+                                                        <input type="number" className="excel-input" value={exBaseDemand} onChange={e => setExBaseDemand(Number(e.target.value))} />
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Demand multiplier</span>
+                                                        <input type="number" step="0.01" className="excel-input" value={exMultiplier} onChange={e => setExMultiplier(Number(e.target.value))} />
+                                                    </div>
+                                                </div>
+                                                <div className="space-y-3">
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Warehouse cost / fulfilled order</span>
+                                                        <input type="number" className="excel-input" value={exWhCost} onChange={e => setExWhCost(Number(e.target.value))} />
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Freight cost / fulfilled order</span>
+                                                        <input type="number" className="excel-input" value={exFreightCost} onChange={e => setExFreightCost(Number(e.target.value))} />
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Backlog penalty / order</span>
+                                                        <input type="number" className="excel-input" value={exPenalty} onChange={e => setExPenalty(Number(e.target.value))} />
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Table Data */}
+                                            <table className="excel-table w-full">
+                                                <thead>
+                                                    <tr>
+                                                        <th className="w-16">Day</th>
+                                                        <th>Base Demand</th>
+                                                        <th>Multiplier</th>
+                                                        <th>Adjusted<br/>Demand</th>
+                                                        <th>Ship-ahead<br/>Reduction</th>
+                                                        <th>Opening<br/>Backlog</th>
+                                                        <th>Available<br/>Work</th>
+                                                        <th className="w-24 text-yellow-500">Capacity<br/>(Edit)</th>
+                                                        <th className="w-32">Closing<br/>Backlog</th>
+                                                        <th className="w-24">Service Level</th>
+                                                        <th>Day Cost</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="font-mono text-sm text-slate-300">
+                                                    {excelData.rows.map((row, idx) => (
+                                                        <tr key={idx}>
+                                                            <td className="font-sans font-bold text-slate-400 text-center">{row.day}</td>
+                                                            <td>{row.baseDemand}</td>
+                                                            <td>{row.multiplier.toFixed(2)}</td>
+                                                            <td className="text-white font-bold">{Math.round(row.adjDemand)}</td>
+                                                            <td className="text-slate-500">{row.shipAhead}</td>
+                                                            <td>{Math.round(row.openBacklog)}</td>
+                                                            <td className="text-blue-300 font-bold">{Math.round(row.availWork)}</td>
+                                                            <td style={{ padding: '4px' }}>
+                                                                <input type="number" className="excel-input w-full text-center" value={row.capacity} onChange={e => setExCapacity(Number(e.target.value))} />
+                                                            </td>
+                                                            <td>
+                                                                <div className="flex items-center justify-end gap-2">
+                                                                    <div className="w-12 h-1.5 bg-slate-800 rounded-full overflow-hidden opacity-80">
+                                                                        <div className="h-full bg-red-500" style={{width: `${Math.min((row.closeBacklog / 300)*100, 100)}%`}}></div>
+                                                                    </div>
+                                                                    <span className={`w-8 ${row.closeBacklog > 0 ? 'text-red-400 font-bold' : 'text-slate-500'}`}>{Math.round(row.closeBacklog)}</span>
+                                                                </div>
+                                                            </td>
+                                                            <td>
+                                                                <span className={`px-2 py-0.5 rounded text-xs font-bold ${row.sl >= 0.95 ? 'bg-green-500/20 text-green-400 border border-green-500/30' : 'bg-red-500/20 text-red-400 border border-red-500/30'}`}>
+                                                                    {(row.sl * 100).toFixed(1)}%
+                                                                </span>
+                                                            </td>
+                                                            <td className="text-white font-bold">${Math.round(row.dayCost).toLocaleString()}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+
+                                        {/* --- BẢNG 2: CASE 2 STRESS --- */}
+                                        <div className="bg-slate-900/50 rounded-xl border border-slate-700 p-5 shadow-inner relative">
+                                            <div className="absolute -left-3 top-6 bg-red-600 text-white font-black text-xs px-3 py-1 uppercase tracking-widest rounded-r shadow-lg shadow-red-500/30">Case 2</div>
+                                            
+                                            {/* Inputs Grid */}
+                                            <div className="grid grid-cols-2 gap-8 mb-6 ml-16 text-sm">
+                                                <div className="space-y-3">
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded border-l-2 border-red-500">
+                                                        <span className="text-slate-300 font-medium">Scenario</span>
+                                                        <span className="font-bold text-red-400 bg-red-950/40 px-2 py-0.5 rounded border border-red-900">Case_2_Stress</span>
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Base demand per day (orders)</span>
+                                                        <input type="number" className="excel-input" value={ex2BaseDemand} onChange={e => setEx2BaseDemand(Number(e.target.value))} />
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Demand multiplier</span>
+                                                        <input type="number" step="0.01" className="excel-input bg-red-900/30 text-red-400 border-red-500" value={ex2Multiplier} onChange={e => setEx2Multiplier(Number(e.target.value))} />
+                                                    </div>
+                                                </div>
+                                                <div className="space-y-3">
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Warehouse cost / fulfilled order</span>
+                                                        <input type="number" className="excel-input" value={ex2WhCost} onChange={e => setEx2WhCost(Number(e.target.value))} />
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Freight cost / fulfilled order</span>
+                                                        <input type="number" className="excel-input" value={ex2FreightCost} onChange={e => setEx2FreightCost(Number(e.target.value))} />
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Backlog penalty / order</span>
+                                                        <input type="number" className="excel-input" value={ex2Penalty} onChange={e => setEx2Penalty(Number(e.target.value))} />
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Table Data */}
+                                            <table className="excel-table w-full">
+                                                <thead>
+                                                    <tr>
+                                                        <th className="w-16">Day</th>
+                                                        <th>Base Demand</th>
+                                                        <th>Multiplier</th>
+                                                        <th>Adjusted<br/>Demand</th>
+                                                        <th>Ship-ahead<br/>Reduction</th>
+                                                        <th>Opening<br/>Backlog</th>
+                                                        <th>Available<br/>Work</th>
+                                                        <th className="w-24 text-yellow-500">Capacity<br/>(Edit)</th>
+                                                        <th className="w-32">Closing<br/>Backlog</th>
+                                                        <th className="w-24">Service Level</th>
+                                                        <th>Day Cost</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="font-mono text-sm text-slate-300">
+                                                    {excelData2.rows.map((row, idx) => (
+                                                        <tr key={idx}>
+                                                            <td className="font-sans font-bold text-slate-400 text-center">{row.day}</td>
+                                                            <td>{row.baseDemand}</td>
+                                                            <td className="text-red-300">{row.multiplier.toFixed(2)}</td>
+                                                            <td className="text-red-400 font-bold">{Math.round(row.adjDemand)}</td>
+                                                            <td className="text-slate-500">{row.shipAhead}</td>
+                                                            <td>{Math.round(row.openBacklog)}</td>
+                                                            <td className="text-blue-300 font-bold">{Math.round(row.availWork)}</td>
+                                                            <td style={{ padding: '4px' }}>
+                                                                <input type="number" className="excel-input w-full text-center" value={row.capacity} onChange={e => setEx2Capacity(Number(e.target.value))} />
+                                                            </td>
+                                                            <td>
+                                                                <div className="flex items-center justify-end gap-2">
+                                                                    <div className="w-12 h-1.5 bg-slate-800 rounded-full overflow-hidden opacity-80">
+                                                                        <div className="h-full bg-red-500" style={{width: `${Math.min((row.closeBacklog / 300)*100, 100)}%`}}></div>
+                                                                    </div>
+                                                                    <span className={`w-8 ${row.closeBacklog > 0 ? 'text-red-400 font-bold' : 'text-slate-500'}`}>{Math.round(row.closeBacklog)}</span>
+                                                                </div>
+                                                            </td>
+                                                            <td>
+                                                                <span className={`px-2 py-0.5 rounded text-xs font-bold ${row.sl >= 0.95 ? 'bg-green-500/20 text-green-400 border border-green-500/30' : 'bg-red-500/20 text-red-400 border border-red-500/30'}`}>
+                                                                    {(row.sl * 100).toFixed(1)}%
+                                                                </span>
+                                                            </td>
+                                                            <td className="text-white font-bold">${Math.round(row.dayCost).toLocaleString()}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+
+                                        {/* --- BẢNG 3: CASE 3 SHIP-AHEAD --- */}
+                                        <div className="bg-slate-900/50 rounded-xl border border-slate-700 p-5 shadow-inner relative mb-10">
+                                            <div className="absolute -left-3 top-6 bg-purple-600 text-white font-black text-xs px-3 py-1 uppercase tracking-widest rounded-r shadow-lg shadow-purple-500/30">Case 3</div>
+                                            
+                                            {/* Inputs Grid */}
+                                            <div className="grid grid-cols-2 gap-8 mb-6 ml-16 text-sm">
+                                                <div className="space-y-3">
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded border-l-2 border-purple-500">
+                                                        <span className="text-slate-300 font-medium">Scenario</span>
+                                                        <span className="font-bold text-purple-300 bg-purple-950/40 px-2 py-0.5 rounded border border-purple-900">Case_3_ShipAhead</span>
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Base demand per day (orders)</span>
+                                                        <input type="number" className="excel-input" value={ex3BaseDemand} onChange={e => setEx3BaseDemand(Number(e.target.value))} />
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Demand multiplier</span>
+                                                        <input type="number" step="0.01" className="excel-input bg-red-900/30 text-red-400 border-red-500" value={ex3Multiplier} onChange={e => setEx3Multiplier(Number(e.target.value))} />
+                                                    </div>
+                                                </div>
+                                                <div className="space-y-3">
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Warehouse cost / fulfilled order</span>
+                                                        <input type="number" className="excel-input" value={ex3WhCost} onChange={e => setEx3WhCost(Number(e.target.value))} />
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Freight cost / fulfilled order</span>
+                                                        <input type="number" className="excel-input" value={ex3FreightCost} onChange={e => setEx3FreightCost(Number(e.target.value))} />
+                                                    </div>
+                                                    <div className="flex justify-between items-center bg-slate-800/50 px-4 py-2 rounded">
+                                                        <span className="text-slate-300 font-medium">Backlog penalty / order</span>
+                                                        <input type="number" className="excel-input" value={ex3Penalty} onChange={e => setEx3Penalty(Number(e.target.value))} />
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Table Data */}
+                                            <table className="excel-table w-full">
+                                                <thead>
+                                                    <tr>
+                                                        <th className="w-16">Day</th>
+                                                        <th>Base Demand</th>
+                                                        <th>Multiplier</th>
+                                                        <th>Adjusted<br/>Demand</th>
+                                                        <th className="w-24 text-yellow-500">Ship-ahead<br/>(Edit)</th>
+                                                        <th>Opening<br/>Backlog</th>
+                                                        <th>Available<br/>Work</th>
+                                                        <th className="w-24 text-yellow-500">Capacity<br/>(Edit)</th>
+                                                        <th className="w-32">Closing<br/>Backlog</th>
+                                                        <th className="w-24">Service Level</th>
+                                                        <th>Day Cost</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="font-mono text-sm text-slate-300">
+                                                    {excelData3.rows.map((row, idx) => (
+                                                        <tr key={idx}>
+                                                            <td className="font-sans font-bold text-slate-400 text-center">{row.day}</td>
+                                                            <td>{row.baseDemand}</td>
+                                                            <td className="text-red-300">{row.multiplier.toFixed(2)}</td>
+                                                            <td className="text-red-400 font-bold">{Math.round(row.adjDemand)}</td>
+                                                            <td style={{ padding: '4px' }}>
+                                                                <input 
+                                                                    type="number" 
+                                                                    className={`excel-input w-full text-center ${row.shipAhead > 0 ? 'bg-purple-900/50 text-purple-300 border-purple-500' : ''}`}
+                                                                    value={row.shipAhead} 
+                                                                    onChange={e => {
+                                                                        const newArr = [...ex3ShipAhead];
+                                                                        newArr[idx] = Number(e.target.value);
+                                                                        setEx3ShipAhead(newArr);
+                                                                    }} 
+                                                                />
+                                                            </td>
+                                                            <td>{Math.round(row.openBacklog)}</td>
+                                                            <td className="text-purple-300 font-bold">{Math.round(row.availWork)}</td>
+                                                            <td style={{ padding: '4px' }}>
+                                                                <input type="number" className="excel-input w-full text-center" value={row.capacity} onChange={e => setEx3Capacity(Number(e.target.value))} />
+                                                            </td>
+                                                            <td>
+                                                                <div className="flex items-center justify-end gap-2">
+                                                                    <div className="w-12 h-1.5 bg-slate-800 rounded-full overflow-hidden opacity-80">
+                                                                        <div className="h-full bg-red-500" style={{width: `${Math.min((row.closeBacklog / 300)*100, 100)}%`}}></div>
+                                                                    </div>
+                                                                    <span className={`w-8 ${row.closeBacklog > 0 ? 'text-red-400 font-bold' : 'text-slate-500'}`}>{Math.round(row.closeBacklog)}</span>
+                                                                </div>
+                                                            </td>
+                                                            <td>
+                                                                <span className={`px-2 py-0.5 rounded text-xs font-bold ${row.sl >= 0.95 ? 'bg-green-500/20 text-green-400 border border-green-500/30' : 'bg-red-500/20 text-red-400 border border-red-500/30'}`}>
+                                                                    {(row.sl * 100).toFixed(1)}%
+                                                                </span>
+                                                            </td>
+                                                            <td className="text-white font-bold">${Math.round(row.dayCost).toLocaleString()}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+
+                                        {/* --- BẢNG 4: SUMMARY RESULTS --- */}
+                                        <div className="bg-slate-800 rounded-xl border border-slate-600 overflow-hidden shadow-2xl relative">
+                                            <div className="bg-slate-700/50 p-4 border-b border-slate-600 flex items-center justify-between">
+                                                <h3 className="text-lg font-black text-white tracking-wider flex items-center gap-2">
+                                                    <span className="text-xl">🏆</span> Executive Summary Comparison
+                                                </h3>
+                                                <span className="text-xs text-slate-400 italic">Tự động đồng bộ với 3 kịch bản trên</span>
+                                            </div>
+                                            <div className="p-1">
+                                                <table className="excel-table w-full border-none">
+                                                    <thead>
+                                                        <tr>
+                                                            <th className="border-none bg-transparent text-slate-400 pb-3" style={{ textAlign: 'left', paddingLeft: '20px' }}>Scenario Model</th>
+                                                            <th className="border-none bg-transparent text-slate-400 pb-3">Gross Demand</th>
+                                                            <th className="border-none bg-transparent text-slate-400 pb-3">Ship-ahead Reduced</th>
+                                                            <th className="border-none bg-transparent text-slate-400 pb-3">Total Capacity</th>
+                                                            <th className="border-none bg-transparent text-slate-400 pb-3">Final Backlog</th>
+                                                            <th className="border-none bg-transparent text-slate-400 pb-3">Avg Service Level</th>
+                                                            <th className="border-none bg-transparent text-slate-400 pb-3 text-right pr-6">Total Cost</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="font-mono text-sm">
+                                                        {/* Baseline Row */}
+                                                        <tr className="border-t border-slate-700 bg-slate-800/50 hover:bg-slate-700/50 transition-colors">
+                                                            <td className="border-none py-4 pl-6 font-sans font-bold text-blue-400 text-left">Case 1: Baseline</td>
+                                                            <td className="border-none py-4 text-slate-300">{Math.round(excelData.summary.totalAdjDemand)}</td>
+                                                            <td className="border-none py-4 text-slate-500">{excelData.summary.totalShipAhead}</td>
+                                                            <td className="border-none py-4 text-slate-300">{excelData.summary.totalCapacity}</td>
+                                                            <td className="border-none py-4 text-slate-300">{Math.round(excelData.summary.finalBacklog)}</td>
+                                                            <td className="border-none py-4">
+                                                                <span className={excelData.summary.avgSL >= 0.95 ? 'text-green-400' : 'text-yellow-500'}>
+                                                                    {excelData.summary.avgSL.toFixed(9)}
+                                                                </span>
+                                                            </td>
+                                                            <td className="border-none py-4 text-white font-bold text-right pr-6 text-lg">${Math.round(excelData.summary.totalCost).toLocaleString()}</td>
+                                                        </tr>
+                                                        {/* Stress Row */}
+                                                        <tr className="border-t border-slate-700 bg-slate-800/50 hover:bg-slate-700/50 transition-colors">
+                                                            <td className="border-none py-4 pl-6 font-sans font-bold text-red-400 text-left">Case 2: Stress 1.60</td>
+                                                            <td className="border-none py-4 text-red-300">{Math.round(excelData2.summary.totalAdjDemand)}</td>
+                                                            <td className="border-none py-4 text-slate-500">{excelData2.summary.totalShipAhead}</td>
+                                                            <td className="border-none py-4 text-slate-300">{excelData2.summary.totalCapacity}</td>
+                                                            <td className="border-none py-4 text-red-400 font-bold">{Math.round(excelData2.summary.finalBacklog)}</td>
+                                                            <td className="border-none py-4">
+                                                                <span className="text-red-400 font-bold">
+                                                                    {excelData2.summary.avgSL.toFixed(9)}
+                                                                </span>
+                                                            </td>
+                                                            <td className="border-none py-4 text-red-400 font-black text-right pr-6 text-lg drop-shadow-[0_0_5px_rgba(239,68,68,0.5)]">${Math.round(excelData2.summary.totalCost).toLocaleString()}</td>
+                                                        </tr>
+                                                        {/* ShipAhead Row */}
+                                                        <tr className="border-t border-slate-700 bg-slate-800/80 hover:bg-slate-700/80 transition-colors">
+                                                            <td className="border-none py-4 pl-6 font-sans font-black text-purple-400 text-left flex items-center gap-2">
+                                                                Case 3: ShipAhead <span className="bg-purple-500 text-white text-[9px] px-1.5 rounded uppercase tracking-wider">Optimal</span>
+                                                            </td>
+                                                            <td className="border-none py-4 text-slate-300">{Math.round(excelData3.summary.totalAdjDemand)}</td>
+                                                            <td className="border-none py-4 text-purple-300 font-bold">-{excelData3.summary.totalShipAhead}</td>
+                                                            <td className="border-none py-4 text-slate-300">{excelData3.summary.totalCapacity}</td>
+                                                            <td className="border-none py-4 text-slate-300">{Math.round(excelData3.summary.finalBacklog)}</td>
+                                                            <td className="border-none py-4">
+                                                                <span className={excelData3.summary.avgSL >= 0.95 ? 'text-green-400' : 'text-yellow-500'}>
+                                                                    {excelData3.summary.avgSL.toFixed(9)}
+                                                                </span>
+                                                            </td>
+                                                            <td className="border-none py-4 text-green-400 font-black text-right pr-6 text-lg drop-shadow-[0_0_5px_rgba(74,222,128,0.3)]">${Math.round(excelData3.summary.totalCost).toLocaleString()}</td>
+                                                        </tr>
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                            <div className="bg-slate-900 px-6 py-3 border-t border-slate-700 text-xs text-slate-400 flex items-center gap-2">
+                                                <span className="font-bold text-slate-300 bg-slate-800 px-2 py-1 rounded">Source Note</span> 
+                                                ETL tables were rebuilt from the raw source tables and prepared for Power Query / Data Model use. Solver tabs are scenario tabs for the report demo.
+                                            </div>
+                                        </div>
+
+                                    </div>
+                                </div>
+                            </div>
+                            {/* KẾT THÚC BỔ SUNG TAB 4 */}
+
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<Dashboard />);
+    </script>
+</body>
+</html>
